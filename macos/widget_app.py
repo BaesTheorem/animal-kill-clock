@@ -914,6 +914,11 @@ def main():
         sys.exit(f"widget.html not found next to the app: {WIDGET}")
 
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    # The launcher replaces a running copy with SIGTERM. That is a normal stop,
+    # so exit 0: launchd otherwise records the login copy as a failed run
+    # (exit 143) each time the app is opened by hand. Python runs the handler
+    # at the next timer callback, within one repaint interval.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     repair_login_agent()
 
     app = NSApplication.sharedApplication()
