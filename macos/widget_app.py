@@ -25,6 +25,7 @@ Everything is driven from a menu bar item; settings persist to
 
 import json
 import os
+import plistlib
 import signal
 import sys
 import threading
@@ -822,13 +823,7 @@ class Widget(NSObject):
             os.system(f"launchctl bootout gui/$(id -u)/{AGENT_LABEL} 2>/dev/null")
             os.remove(AGENT_PLIST)
         else:
-            app = "/Applications/Animal Kill Clock.app"
-            target = (f"{app}/Contents/MacOS/launch" if os.path.exists(app)
-                      else os.path.abspath(__file__))
-            os.makedirs(os.path.dirname(AGENT_PLIST), exist_ok=True)
-            with open(AGENT_PLIST, "w") as fh:
-                fh.write(LOGIN_PLIST.format(label=AGENT_LABEL, target=target))
-            os.system(f"launchctl bootstrap gui/$(id -u) '{AGENT_PLIST}' 2>/dev/null")
+            write_login_agent()
         self.refreshMenu()
 
     def tick_(self, _):
@@ -871,6 +866,43 @@ LOGIN_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+def login_target():
+    app = "/Applications/Animal Kill Clock.app"
+    return (f"{app}/Contents/MacOS/launch" if os.path.exists(app)
+            else os.path.abspath(__file__))
+
+
+def write_login_agent(load=True):
+    os.makedirs(os.path.dirname(AGENT_PLIST), exist_ok=True)
+    tmp = AGENT_PLIST + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(LOGIN_PLIST.format(label=AGENT_LABEL, target=login_target()))
+    os.replace(tmp, AGENT_PLIST)
+    if load:
+        os.system(f"launchctl bootstrap gui/$(id -u) '{AGENT_PLIST}' 2>/dev/null")
+
+
+def repair_login_agent():
+    """Point an existing Open at Login agent at the app's current location.
+
+    An agent written by an older install keeps that install's path. If the app
+    moved (the Desktop folder to /Applications, for example), launchd exits 78
+    at every login and the widget never starts. Leave a missing agent alone:
+    no agent means the user turned Open at Login off.
+    """
+    if not os.path.exists(AGENT_PLIST):
+        return
+    try:
+        with open(AGENT_PLIST, "rb") as fh:
+            current = plistlib.load(fh).get("ProgramArguments", [""])[0]
+    except Exception:
+        current = ""
+    if current != login_target():
+        # File only: launchd reads it again at the next login. A bootout here
+        # could stop this very process if launchd started it under the label.
+        write_login_agent(load=False)
+
+
 def main():
     # install.sh runs this once with --prewarm so uv resolves and caches the
     # PyObjC dependencies at install time. By the time the imports above have
@@ -882,6 +914,7 @@ def main():
         sys.exit(f"widget.html not found next to the app: {WIDGET}")
 
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    repair_login_agent()
 
     app = NSApplication.sharedApplication()
     # Accessory: a menu bar item and a desktop window, no Dock tile, no Cmd-Tab
